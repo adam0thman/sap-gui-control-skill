@@ -69,7 +69,7 @@ run_js() {   # $1 = path to .js
   # so it is bounded by a timeout rather than waited on. Exit 124 means the script
   # ran but the JVM was reaped, which is normal, not a failure.
   timeout "$TIMEOUT" "$JAVA" -cp "$JAR" com.sap.platin.Gui -n -b "$flag" "$1" 2>&1 \
-    | grep -v "MacOSXConnect.cpp" || true
+    | grep --line-buffered -v "MacOSXConnect.cpp" || true
 }
 eval_js() {  # $1 = javascript source
   local tmp; tmp=$(mktemp -t sapscript).js

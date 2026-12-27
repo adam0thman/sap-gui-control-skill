@@ -56,8 +56,12 @@ guard a.count >= 3 else {
 let mode = a[1], want = a[2], arg = a.count > 3 ? a[3] : ""
 
 guard AXIsProcessTrusted() else { print("FAIL: not trusted for Accessibility"); exit(3) }
-guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "SAPGUI" })
-else { print("FAIL: SAPGUI not running"); exit(3) }
+// SAP_PID targets one SAP GUI process: sap_logon.sh and channel 6 each start their own.
+let wantPid = ProcessInfo.processInfo.environment["SAP_PID"]
+guard let app = NSWorkspace.shared.runningApplications.first(where: {
+    wantPid == nil ? $0.localizedName == "SAPGUI" : String($0.processIdentifier) == wantPid
+})
+else { print("FAIL: " + (wantPid.map { "no app with SAP_PID=\($0)" } ?? "SAPGUI not running")); exit(3) }
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 
 func windows() -> [AXUIElement] { attr(ax, kAXWindowsAttribute) as? [AXUIElement] ?? [] }

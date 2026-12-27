@@ -35,6 +35,7 @@ creds exec <system-id> -- python3 $SK/sap_rfc.py info
 creds exec <system-id> -- python3 $SK/sap_rfc.py table T000 MANDT,MTEXT --rows 5
 
 # GUI, driven in the background
+creds exec --as <USER> --client <nnn> <id> -- bash $SK/sap_logon.sh   # open a logged-on session
 swift $SK/ax_okcode.swift probe "ECD (2)"
 swift $SK/ax_okcode.swift run   "ECD (2)" "/nSE16"
 swift $SK/ax_okcode.swift press "ECD (2)" "Back (F3)"

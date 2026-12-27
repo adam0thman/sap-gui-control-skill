@@ -204,6 +204,42 @@ class DbReadOnlyGuard(unittest.TestCase):
         db.guard_read_only("SELECT 1;")
 
 
+class LogonScript(unittest.TestCase):
+    """sap_logon.sh guards. --dry-run and refusals only; nothing is launched."""
+
+    def run_it(self, *args, **over):
+        env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "CREDS_HOST": "app1",
+               "CREDS_SYSNR": "8", "CREDS_CLIENT": "100", "CREDS_USER": "U1",
+               "CREDS_PASSWORD": "s3cret%!", "CREDS_SID": "TST", "CREDS_ENV": "sbx", **over}
+        r = subprocess.run(["bash", str(SCRIPTS / "sap_logon.sh"), *args],
+                           env=env, capture_output=True, text=True)
+        self.assertNotIn(env["CREDS_PASSWORD"], r.stdout + r.stderr)
+        return r
+
+    def test_connection_string_and_masked_password(self):
+        r = self.run_it("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(),
+                         "conn=/H/app1/S/3208&clnt=100&user=U1&pass=***&lang=EN&systemName=TST")
+
+    def test_router_is_prefixed_and_its_password_masked(self):
+        for router in ("/H/rt/S/3299/W/rtpw", "/H/rt/S/3299/W/rtpw/H/"):
+            out = self.run_it("--dry-run", CREDS_ROUTER=router).stdout
+            self.assertIn("conn=/H/rt/S/3299/W/***/H/app1/S/3208&", out)
+            self.assertNotIn("rtpw", out)
+
+    def test_production_refused_without_override(self):
+        self.assertEqual(self.run_it("--dry-run", CREDS_ENV="PRD").returncode, 4)
+        self.assertEqual(self.run_it("--dry-run", "--allow-prod", CREDS_ENV="prd").returncode, 0)
+
+    def test_ampersand_password_refused(self):
+        self.assertEqual(self.run_it("--dry-run", CREDS_PASSWORD="a&b-long").returncode, 5)
+
+    def test_missing_login_refused(self):
+        r = self.run_it("--dry-run", CREDS_CLIENT="")
+        self.assertEqual(r.returncode, 2)
+
+
 class SkillIntegrity(unittest.TestCase):
     def test_every_script_referenced_in_skill_md_exists(self):
         import re

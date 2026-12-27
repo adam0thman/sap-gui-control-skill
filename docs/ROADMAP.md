@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-10-30. "Verified" means tested against a real SAP system, not merely written.
+Status as of 2026-12-27. "Verified" means tested against a real SAP system, not merely written.
 
 ## Channels
 
@@ -39,8 +39,13 @@ permitted it with `--allow-prod`, and left unlisted SIDs alone.
 **Channels 0, 3 and 6 implemented.** SAPControl over SOAP (no SAP login needed at all); ADT client
 with a layered `ping` diagnosis; GUI-scripting runner with a verified object model.
 
+**Self-logon from creds.** `sap_logon.sh` opens a logged-on SAP GUI for Java session, and `SAP_PID`
+makes `ax_okcode.swift` drive that process only. Verified live on an S/4HANA sandbox through a
+SAProuter: logon confirmed over RFC, a second session with the same window title left untouched.
+
 ## Not verified yet — do not assume these work
 
+- **Windows `sapshcut` logon.** Documented from a Windows host where it is in use; not run from here.
 - **ADT happy path.** Every system reached so far rejects basic auth for authenticated services
   (`/sap/public/ping` 200, `/sap/bc/ping` 403), consistent with SNC/SSO-only logon. The failure
   diagnosis is verified; a successful `discovery`/`transports`/`source` call is not.

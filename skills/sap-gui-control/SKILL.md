@@ -199,6 +199,9 @@ swift $SK/ax_okcode.swift check  "ECD (2)" "Test Run" on   # tick/untick a check
 swift $SK/ax_okcode.swift press "Information" "Continue"  # clear a blocking popup
 ```
 
+Set `SAP_PID=<pid>` to target one SAP GUI process when several are running (see "Opening a
+logged-on session").
+
 Always address a session by **window name**, never coordinates; the script warns rather than
 guessing when a name matches several windows. Set `SAP_PROD_SIDS=S4P,ECP` to have state-changing
 actions refuse those SIDs without `--allow-prod` (verified live: refused when listed, permitted
@@ -239,6 +242,91 @@ after the script finishes (runs are bounded by `SAP_SCRIPT_TIMEOUT`, default 60s
 normal, not a failure), and SAP GUI Scripting must be enabled on both sides
 (`sapgui/user_scripting = TRUE` server-side plus the client setting) or the session objects stay
 invisible.
+
+## Opening a logged-on session
+
+If creds holds the login, log on yourself; do not ask the user to type it. List the entry's logins
+first (`creds find <id>`) and pick one with `--as`/`--client`: overriding only the client or user
+sends one login's password for another. Do not drive the connection manager (see below).
+
+| Situation | Use |
+|---|---|
+| Mac, password in creds | **`sap_logon.sh`** |
+| Mac, password contains `&` | channel 6 logon |
+| Mac, SNC certificate | connection string with `sncon`/`sncname` |
+| Mac, only the logon screen is wanted | `.sap` file |
+| Windows | `sapshcut.exe` |
+
+### Mac: `sap_logon.sh` (verified 27.12.2026, S/4HANA sandbox through a SAProuter)
+
+```bash
+creds exec --as <USER> --client <nnn> <id> -- bash $SK/sap_logon.sh --dry-run   # masked, starts nothing
+creds exec --as <USER> --client <nnn> <id> -- bash $SK/sap_logon.sh             # prints SAP_PID=<pid>
+SAP_PID=<pid> swift $SK/ax_okcode.swift probe "S4H"                             # then drive that session
+```
+
+- **Always pass `SAP_PID`.** Every launch is a separate SAPGUI process, and two sessions on one
+  system can have the same title. Without it the script takes the first process, which is probably
+  the user's own window. `gui_preflight.sh` and computer-use `app_*` look at the first process too.
+- **The password is an argument of that process while the window is open.** Never list process
+  arguments (`ps -ef`, `ps aux`, `pgrep -fl`); use `pgrep -x SAPGUI` or the pid.
+- **Never URL-encode the password.** SAP GUI takes `pass=` raw, so an encoded one is a wrong
+  password and raises the lock counter. After a failed logon read `USR02-LOCNT` over RFC first.
+- Production is refused without `--allow-prod`; ask the user first.
+- "System Messages" popup: press `Continue (F12)`. "License Information for Multiple Logons":
+  choose "Continue with this logon, without ending any other logons", never the option that ends them.
+- Confirm on channel 1: `TH_USER_LIST` must show the user with `TYPE` 4 and a fresh `ZEIT`.
+- Finish with `run "<SID>" "/nex"`, then `kill <pid>`: the empty process survives the logoff. Kill
+  only a pid you started.
+
+**SNC certificate, no password** (verified 26.12.2026). Start the SAPGUI binary with `SECUDIR` and
+`SNC_LIB` set and this argument; `sncname` is the *server's* SNC name:
+`conn=/H/<host>/S/32<nn>&clnt=<nnn>&user=&lang=EN&systemName=<SID>&sncon=true&sncname=p:<server DN>&sncqop=3`
+
+### Mac: `.sap` file (prefills the logon screen, cannot carry a password)
+
+SAP GUI for Java ignores `Password=` in the file, and reads `[User] at=` as an SSO2 ticket. It is
+strict about the format: **CRLF line endings, and `GuiParm` is the bare connection string without
+`conn=`** (with it: "Error in connection data document", error -1).
+
+```bash
+printf '[System]\r\nName=<SID>\r\nClient=<nnn>\r\nGuiParm=/H/<host>/S/32<nn>\r\n[User]\r\nName=<USER>\r\nLanguage=EN\r\n[Function]\r\nCommand=SNOTE\r\n[Configuration]\r\nGuiSize=Maximized\r\n' > x.sap
+open -b com.sap.platin x.sap     # `open -a "SAPGUI 8.10rev4"` fails: use the bundle id
+```
+
+Router strings go into `GuiParm` too (`/H/<router>/S/3299/H/<host>/S/32<nn>`).
+
+### Mac: channel 6 logon (verified 13.12.2026)
+
+Works for any password and keeps it out of the process arguments, but needs
+`sapgui/user_scripting = TRUE`. Run it with `creds exec ... -- bash $SK/sap_script.sh run logon.js`:
+
+```js
+var env = java.lang.System.getenv();
+var conn = application.openConnectionByConnectionString("/H/<host>/S/32<nn>"), ses = null;
+for (var i = 0; i < 40 && ses == null; i++) { java.lang.Thread.sleep(500);
+  try { var l = conn.getSessions(); if (l.getLength() > 0) ses = l.elementAt(0); } catch (e) {} }
+ses.findById("wnd[0]/usr/txtRSYST-MANDT").setText(env.get("CREDS_CLIENT"));
+ses.findById("wnd[0]/usr/txtRSYST-BNAME").setText(env.get("CREDS_USER"));
+ses.findById("wnd[0]/usr/pwdRSYST-BCODE").setText(env.get("CREDS_PASSWORD"));
+ses.findById("wnd[0]").sendVKey(0);
+```
+
+The window lives only as long as the script: loop on a stop file and raise `SAP_SCRIPT_TIMEOUT` to
+keep it open. It belongs to an app named `Gui`, not `SAPGUI`, so address it by `SAP_PID`.
+
+### Windows: `sapshcut.exe` (in daily use on a Windows host, not re-tested from this repo)
+
+Run inside `creds exec`, in PowerShell. `-sysname` is the SAP Logon entry's exact description:
+
+```powershell
+& sapshcut.exe "-sysname=<SAP Logon entry>" "-system=$env:CREDS_SID" "-client=$env:CREDS_CLIENT" `
+  "-user=$env:CREDS_USER" "-pw=$env:CREDS_PASSWORD" "-language=EN"
+```
+
+- A `"` in the password makes it open nothing, with no error. Check for it first.
+- The password is a process argument here too: do not list command lines.
+- The new window takes focus. Tell the user first, and confirm the target window before typing.
 
 ## Channels 4, 7 — no script here yet
 
@@ -307,7 +395,7 @@ Verified live on a sandbox (PRD/UM, 2026-10-30): `check` toggled an SM37 status 
 **Do not auto-connect through the connection manager.** Its connection tree has zero AX
 children, so the only route is writing the toolbar filter and pressing `Connect` — and that
 selected the **wrong system twice**, once a production system, because the tree's selection is
-independent of the filter text. Have the user open the session; drive it once it exists.
+independent of the filter text. Open the session with `sap_logon.sh` instead.
 
 ## Silent frontend gaps in SAP GUI for Java
 
@@ -334,7 +422,7 @@ screen — exposed 9 static texts and none of the numbers. AX reads **dynpro** s
 
 macOS with SAP GUI for Java, and Accessibility permission for the calling process, for channel 5.
 Channel 1 needs `pyrfc` built against the SAP NW RFC SDK (it is not on PyPI) — see `INSTALL.md`.
-Sessions must already be logged on; these scripts drive existing sessions, they do not log on.
+Channel 5 drives a logged-on session; `sap_logon.sh` opens one from creds.
 Credentials come only from `creds exec`; nothing is stored here and nothing secret is printed.
 
 Full background and how each entry above was measured:
